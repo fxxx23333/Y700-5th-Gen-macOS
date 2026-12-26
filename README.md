@@ -81,14 +81,14 @@
 | **多点触控屏** | Novatek NT36536 (`SPI19 @ 0x1a80000`) | ✅ 可用 | 原生 10 点直触响应正常，四向旋屏坐标自动对齐；息屏自动屏蔽误触 |
 | **虚拟键盘 & 控制中心 (`baldur-osk`)** | 零 TCC 虚拟 HID (`0x1af4:0x4b42`) | ✅ 可用 | Liquid Glass 控制中心与悬浮/停靠双形态虚拟键盘，支持旋转 HUD、动态音量键、外接 USB/蓝牙键盘自动隐藏 OSK 与 0% 空闲 CPU 占用 |
 | **重力感应自动旋屏** | ADSP 6 轴 IMU (`lsm6dsv` + `stk3acx`) | ✅ 可用 | 0°/90°/180°/270° 四向自动旋转（含方向锁定开关、手动旋转菜单与 `CGDisplayFade` 硬件无半屏平滑过渡） |
-| **Wi-Fi 无线网络** | Qualcomm WCN7860 (`PCIe0`, 802.11ax/be) | ✅ 可用 | 2.4/5 GHz 扫描与联网正常，支持原生系统设置切换；实机已验证开机自动回连（`/private/var/db/sm8750-wifi/last-joined` 绕过 `System.keychain` ACL）；如遇 `awdl0` 100% 占空比导致网速极慢/断流，参见 [Wi-Fi AWDL 修复指南](docs/WIFI_AWDL_FIX.md) |
+| **Wi-Fi 无线网络** | Qualcomm WCN7860 (`PCIe0`, 802.11ax/be) | ✅ 可用 | 2.4/5 GHz 扫描与联网正常，支持原生系统设置切换；实机已验证开机自动回连（`/private/var/db/sm8750-wifi/last-joined` 绕过 `System.keychain` ACL）；如遇 `awdl0` 100% 占空比导致网速极慢/断流，参见 [Wi-Fi AWDL 修复指南](docs/WIFI_AWDL_FIX.md)（提供彻底关停与 AirDrop 动态共存两套并行方案） |
 | **蓝牙 (Bluetooth)** | Qualcomm WCN7860 (`QUP3 SE5 UART18`, SPMI v8 `0x98c`) | ✅ 可用 | 实机已验证 WCN7860 固件加载（`step 412`）、BLE + 经典蓝牙扫描与外设连接正常（修复 Broadcom VSC `0xfce2`/`0xfe6e` 死锁，零重启循环） |
-| **USB-C OTG / 外设** | DWC3 xHCI (`0xa600000`) + `pmih0108` / `PTN3222` + 双口复用 `GPIO30` | ✅ 可用 | 实机已验证 USB 2.1 Hub（480 Mbps）及无线/有线键鼠稳定工作（3 中断源 + 4 ms/20 ms 自适应次级轮询 + Park Mode 关闭 + `HIDRMDeviceState=Allowed`） |
+| **USB-C OTG / 外设** | DWC3 xHCI (`0xa600000`) + `pmih0108` / `PTN3222` + 双口复用 `GPIO30` | ✅ 可用 | 实机已验证 USB 2.1 Hub（480 Mbps）及无线/有线键鼠稳定工作（3 中断源 + 4 ms/20 ms 自适应次级轮询 + Park Mode 关闭 + `HIDRMDeviceState=Allowed`）；如脱离电脑冷启动进 macOS 后无响应（`GCC_USB30_PRIM_GDSC` 未上电），参见 [USB-OTG 冷启动修复指南](docs/USB_OTG_COLD_START_FIX.md) |
 | **USB-C DP / HDMI 外接显示** | QMP Combo PHY v8 + DP0 + DPU13 + FSA4480 | ✅ 可用 | 实机已验证 **3440×1440 / 1920×1080@120Hz 完整无撕裂外接输出**（零欠载 `ur=0`）及 **拔出 → 重插热插拔自动恢复** |
 | **电池与电源遥测** | PMIC-GLINK (`PMIC_RTR_SOCCP_APPS`) | ✅ 可用 | 实时电量、电压、温度、循环次数、充放电电流与剩余续航估算接入原生 `AppleSmartBattery` |
 | **硬件时钟 (RTC)** | PMK8850 RTC (`PPID 0x061`) + SDAM2 (`0xbc`) | ✅ 可用 | 实机已验证离线开机硬件时钟（`boot_set=1`），开机瞬间恢复准确系统时间，无需等待 Wi-Fi / NTP 同步 |
 | **实体按键** | PMK8850 PON (Power / Vol-) + TLMM GPIO101 (Vol+) | ✅ 可用 | 音量加减使用 macOS 原生指示并支持随旋屏动态换向；**短按电源键**开关屏幕；**长按电源键 (≥1.2s)** 呼出 macOS 原生关机/重启弹窗 |
-| **双系统无缝切换** | A/B 槽位 (`boot_a`=Android, `boot_b`=macOS UEFI) | ✅ 可用 | 支持锁 BL (`efisp`)；通过 `baldur-set-tries1` 单次启动槽位 B，任意重启自动回退 Android，零变砖风险 |
+| **双系统无缝切换** | A/B 槽位 (`boot_a`=Android, `boot_b`=macOS UEFI) | ✅ 可用 | 支持锁 BL (`efisp`)；通过 `baldur-set-tries1` 单次启动槽位 B，任意重启自动回退 Android，零变砖风险；如需每次开机弹出图形化选择菜单，参见 [双系统图形启动菜单指南](docs/DUALBOOT_BOOTMENU_GUI.md) |
 | **扬声器 / 麦克风** | 2 × AW88461 (`i2c4 0x34/0x37`) + WCD9395 SoundWire + ADSP SPF | ✅ 可用 | 硬件实测可用（`baldur-audio=3`）：内置双扬声器（2× AW88461 功放，加载 Music ACF）与内置麦克风（WCD9395 SoundWire）均已接入 macOS 默认内置音频设备；功放配置文件需用户从原厂安卓 `/vendor/firmware/aw882xx_acf.bin` 自行提取至 `build/baldur-fw/audio/aw882xx_acf.bin`（已加入 `.gitignore`，本仓不含任何闭源固件） |
 | **视频硬解 (VPU)** | Iris VPU 4.0 (`vpu40_2v.mbn`) | ✅ 可用 | 实机已验证 TrustZone PAS 9 固件加载（`vfw-4.0`）、4 路 SMMU `CB77` 零故障与 **4K 10-bit HEVC (`3840×2160`) VideoToolbox 硬件解码**（固件需用户从原厂安卓 `/vendor/firmware/vpu40_2v.mbn` 自行提取，本仓不含任何闭源固件） |
 | **摄像头 / 闪光灯** | CAMSS（后摄 S5KJNS / 前摄 GC08A8）+ PMH0101 手电 | ⏸️ 默认关闭 | 两者同时启用时 USB OTG 失效，原因待查；后摄固定焦点，暂不支持闪光拍照 |
