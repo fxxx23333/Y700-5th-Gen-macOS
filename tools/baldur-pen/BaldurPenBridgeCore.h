@@ -5,6 +5,7 @@
 #ifndef BALDUR_PEN_BRIDGE_CORE_H
 #define BALDUR_PEN_BRIDGE_CORE_H
 
+#include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -91,6 +92,10 @@ static inline void baldur_pen_config_parse_line(BaldurPenConfig *cfg, const char
     else if (strcmp(p, "auto_enable_pen") == 0) {
         cfg->auto_enable_pen = (strcmp(val, "0") != 0 && strcmp(val, "false") != 0 && strcmp(val, "no") != 0);
     }
+}
+
+static inline bool baldur_pen_bounds_valid(double width, double height) {
+    return isfinite(width) && isfinite(height) && width > 0.0 && height > 0.0;
 }
 
 static inline int baldur_pen_norm_deg(int deg) {

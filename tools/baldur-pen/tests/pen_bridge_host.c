@@ -88,10 +88,22 @@ static void testBleButtonActions(void) {
     assert(baldur_pen_ble_action(&cfg, 1, single, 2) == BALDUR_PEN_ACT_NONE);
 }
 
+static void testBoundsValidation(void) {
+    assert(!baldur_pen_bounds_valid(0.0, 0.0));
+    assert(!baldur_pen_bounds_valid(0.0, 952.0));
+    assert(!baldur_pen_bounds_valid(1520.0, 0.0));
+    assert(!baldur_pen_bounds_valid(-1520.0, 952.0));
+    assert(!baldur_pen_bounds_valid(1520.0, -952.0));
+    assert(!baldur_pen_bounds_valid(NAN, 952.0));
+    assert(!baldur_pen_bounds_valid(1520.0, INFINITY));
+    assert(baldur_pen_bounds_valid(1520.0, 952.0));
+}
+
 int main(void) {
     testConfigParsing();
     testRotationDeltaAndMapping();
     testBleButtonActions();
+    testBoundsValidation();
     printf("pen_bridge_host: all checks passed\n");
     return 0;
 }

@@ -44,6 +44,7 @@ static double g_last_down_t = 0;
 static CGPoint g_last_down_pt = {0, 0};
 static CGPoint g_last_pt = {0, 0};
 static int g_has_last_pt = 0;
+static int g_exit_code = 0;
 
 static void on_sig(int s) { (void)s; CFRunLoopStop(CFRunLoopGetMain()); }
 
@@ -83,15 +84,32 @@ static void write_i32(io_service_t dev, CFStringRef key, int32_t val) {
     }
 }
 
-static CGDirectDisplayID builtin_display(void) {
+static int display_ready(CGDirectDisplayID *out_disp, CGRect *out_bounds) {
     CGDirectDisplayID list[16];
     uint32_t count = 0;
-    if (CGGetOnlineDisplayList(16, list, &count) == kCGErrorSuccess) {
-        for (uint32_t i = 0; i < count; ++i) {
-            if (CGDisplayIsBuiltin(list[i])) return list[i];
+    if (CGGetOnlineDisplayList(16, list, &count) != kCGErrorSuccess || count == 0) {
+        return 0;
+    }
+    CGDirectDisplayID disp = kCGNullDirectDisplay;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (CGDisplayIsBuiltin(list[i])) {
+            disp = list[i];
+            break;
         }
     }
-    return CGMainDisplayID();
+    if (disp == kCGNullDirectDisplay) {
+        disp = CGMainDisplayID();
+    }
+    if (disp == kCGNullDirectDisplay) {
+        return 0;
+    }
+    CGRect bounds = CGDisplayBounds(disp);
+    if (!baldur_pen_bounds_valid(bounds.size.width, bounds.size.height)) {
+        return 0;
+    }
+    if (out_disp) *out_disp = disp;
+    if (out_bounds) *out_bounds = bounds;
+    return 1;
 }
 
 static int read_kernel_rotation_now(void) {
@@ -264,8 +282,17 @@ static void on_spi_report(void *ctx, IOReturn res, void *sender, IOHIDReportType
         g_stroke_kernel_rot = read_kernel_rotation_now();
     }
 
-    CGDirectDisplayID disp = builtin_display();
-    CGRect bounds = CGDisplayBounds(disp);
+    CGDirectDisplayID disp = kCGNullDirectDisplay;
+    CGRect bounds = CGRectZero;
+    if (!display_ready(&disp, &bounds)) {
+        g_in_range = 0;
+        g_tip_down = 0;
+        fprintf(stderr, "DISPLAY_BOUNDS_INVALID; releasing stylus and exiting for restart.\n");
+        fflush(stderr);
+        g_exit_code = 75;
+        CFRunLoopStop(CFRunLoopGetMain());
+        return;
+    }
     int deg = (int)llround(CGDisplayRotation(disp));
 
     BaldurPenMapped m = baldur_pen_decode_and_map(report, (size_t)len, deg, g_stroke_kernel_rot);
@@ -392,7 +419,9 @@ static void on_housekeep_timer(CFRunLoopTimerRef timer, void *info) {
     (void)timer; (void)info;
     reload_config_if_needed();
     sync_touch_props();
-    attach_spi_if_needed();
+    if (display_ready(NULL, NULL)) {
+        attach_spi_if_needed();
+    }
     attach_ble_if_needed();
 }
 
@@ -400,6 +429,19 @@ int main(void) {
     signal(SIGTERM, on_sig);
     signal(SIGINT, on_sig);
     baldur_pen_config_defaults(&g_cfg);
+
+    // Wait for WindowServer to publish an online display with positive bounds before
+    // calling any CoreGraphics event APIs or seizing BaldurStylusHID. If this daemon
+    // starts before WindowServer, exiting non-zero lets launchd (KeepAlive=true,
+    // ThrottleInterval=3) retry in a fresh process with a clean SkyLight/CGS state.
+    CGDirectDisplayID init_disp = kCGNullDirectDisplay;
+    CGRect init_bounds = CGRectZero;
+    if (!display_ready(&init_disp, &init_bounds)) {
+        fprintf(stderr, "DISPLAY_NOT_READY; exiting for launchd retry.\n");
+        fflush(stderr);
+        return 75;
+    }
+
     if (!CGPreflightPostEventAccess()) {
         fprintf(stderr, "Missing kTCCServicePostEvent permission; refusing to seize stylus.\n");
         return 4;
@@ -415,8 +457,9 @@ int main(void) {
                                                    1.0, 0, 0, on_housekeep_timer, NULL);
     CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopDefaultMode);
 
-    printf("BALDUR_PEN_BRIDGE_READY spi=%d ble=%d krot=%d\n",
-           g_spi_dev != NULL, g_ble_dev != NULL, g_kernel_rot);
+    printf("BALDUR_PEN_BRIDGE_READY spi=%d ble=%d krot=%d disp=%.0fx%.0f\n",
+           g_spi_dev != NULL, g_ble_dev != NULL, g_kernel_rot,
+           init_bounds.size.width, init_bounds.size.height);
     fflush(stdout);
     CFRunLoopRun();
 
@@ -424,5 +467,5 @@ int main(void) {
     CFRelease(timer);
     on_ble_removed(NULL, 0, NULL);
     on_spi_removed(NULL, 0, NULL);
-    return 0;
+    return g_exit_code;
 }
