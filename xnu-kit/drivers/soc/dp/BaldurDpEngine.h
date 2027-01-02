@@ -1212,10 +1212,11 @@ class BaldurDpEngine {
       return false;
     }
     if (!validateMapping(next, proof)) return false;
-    if (!routeAvailable(*hal_, dpuActive_ ? &plan_ : nullptr, next)) {
+    if (!routeAvailable(*hal_, dpuActive_ ? &plan_ : nullptr, next, &lastRouteFailMask_)) {
       lastPrepareError_ = "route-busy";
       return false;
     }
+    lastRouteFailMask_ = 0u;
     return true;
   }
 
@@ -1225,10 +1226,11 @@ class BaldurDpEngine {
     ScanoutPlan next{};
     if (!makePlan(mode, format, dual, scanout_, registeredSource_, next) ||
         !validateMapping(next, mapping_)) return false;
-    if (!routeAvailable(*hal_, nullptr, next)) {
+    if (!routeAvailable(*hal_, nullptr, next, &lastRouteFailMask_)) {
       status_ = EngineStatus::DpuConflict;
       return false;
     }
+    lastRouteFailMask_ = 0u;
     plan_ = next;
     return true;
   }
@@ -2551,7 +2553,9 @@ class BaldurDpEngine {
     hal_->wrMdss(recBase + kRecSrc0Addr, fbIova);
     hal_->wrMdss(recBase + kRecYStride0, stride);
     hal_->wrMdss(recBase + kRecYStride1, 0u);
-    hal_->wrMdss(recBase + kRecCdpCntl, plan_.experimental ? 0u : kRecCdpPreload64Enable);
+    // Always enable 64-line CDP preload on linear DMA scanout (both RGB8 and RGB10)
+    // to prevent INTF0 FIFO underflow (solid red screen) under DDR contention.
+    hal_->wrMdss(recBase + kRecCdpCntl, kRecCdpPreload64Enable);
     hal_->wrMdss(recBase + kRecDecimation, 0u);
     hal_->wrMdss(recBase + kRecUbwcErrorStatus, 1u << 31);
   }
@@ -2588,7 +2592,6 @@ class BaldurDpEngine {
       programDmaRec0(i ? kDma1 : kDma0, rec, plan_.srcFormat, plan_.unpack, fb.fbWidth, fb.fbHeight,
                      p.width, p.height, p.srcX, 0, p.outX, p.outY, fb.fbIova, fb.fbStride,
                      danger, safe, creq0, creq1, qos);
-      if (plan_.experimental && hal_->rdMdss(rec + kRecCdpCntl)) return false;
       programLayerMixerV12(i ? kLm3 : kLm2, plan_.dual ? outW / 2 : outW, outH, i != 0, 0xc000u | i);
     }
     if (plan_.dual) {
@@ -2633,10 +2636,11 @@ class BaldurDpEngine {
 
     const uint32_t outW = mode.horizontal.active;
     const uint32_t outH = mode.vertical.active;
-    if (!baldur_display_smmu::current(permit_) || !routeAvailable(*hal_, nullptr, plan_)) {
+    if (!baldur_display_smmu::current(permit_) || !routeAvailable(*hal_, nullptr, plan_, &lastRouteFailMask_)) {
       status_ = EngineStatus::DpuConflict;
       return false;
     }
+    lastRouteFailMask_ = 0u;
     const uint32_t phy = hal_->rdMdss(kMdpTopDpPhyIntfSel);
     if (!(phy & kDp0RouteMask)) hal_->wrMdss(kMdpTopDpPhyIntfSel, phy | kMdpDpPhyIntfSelDp0);
 

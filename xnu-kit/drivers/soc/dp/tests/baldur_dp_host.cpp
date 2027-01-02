@@ -1705,12 +1705,14 @@ void testSm8850Dpu13Stage3HardwareQuirks()
     return true;
   };
 
-  // Stage 1..5 RGB10 commit must succeed even with RAZ/WI dp_sel=0, stuck-bit-30 model, and dirty VBIF[15:0].
+  // Stage 1..5 RGB10 commit must succeed even with RAZ/WI dp_sel=0, stuck-bit-30 model, and dirty VBIF[15:0],
+  // and must keep CDP preload enabled to avoid INTF0 underrun (red screen) under DDR contention.
   CHECK(runTx(baldurdp::kRgb10));
   CHECK(eng.dpuActive() && !eng.quarantined() && eng.activeFormat() == baldurdp::kRgb10);
+  CHECK(hal.mdss[kDma0Rec0 + kRecCdpCntl] == kRecCdpPreload64Enable);
   CHECK(hal.mdss[kMdpTopDpPhyIntfSel] == 0u);
   CHECK(hal.mdss[kCtl1 + kCtlFlush] == 0u);
-  CHECK(eng.lastStm6Flags() == 0u && eng.lastScanoutFailMask() == 0u);
+  CHECK(eng.lastStm6Flags() == 0u && eng.lastScanoutFailMask() == 0u && eng.lastRouteFailMask() == 0u);
 
   // Switch RGB10 -> RGB8 exercises disableDpu13Scanout() + releaseExperimentalXins() (VBIF CTRL1[31:16] ACK!).
   CHECK(runTx(baldurdp::kRgb8));

@@ -82,7 +82,7 @@ struct ScanoutPlan {
       if (hal.rdMdss(base + kRecOutXy) != p.output()) fail |= 1u << 8;
       if (hal.rdMdss(base + kRecOpMode)) fail |= 1u << 9;
       if (hal.rdMdss(base + kRecDecimation)) fail |= 1u << 10;
-      if (hal.rdMdss(base + kRecCdpCntl) != (experimental ? 0u : kRecCdpPreload64Enable)) fail |= 1u << 11;
+      if (hal.rdMdss(base + kRecCdpCntl) != kRecCdpPreload64Enable) fail |= 1u << 11;
     }
     if (hal.rdMdss(kIntf0 + kIntfPanelFormat) != dpPixelFormatInfo(format).panelFormat) fail |= 1u << 12;
     if (whyOut) *whyOut = fail;
