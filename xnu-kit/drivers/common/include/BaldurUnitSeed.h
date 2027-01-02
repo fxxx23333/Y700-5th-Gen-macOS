@@ -68,6 +68,62 @@ inline bool addressFromSeed(const char *domain, const uint8_t *seed, size_t byte
 inline bool wifiAddress(const uint8_t *seed, size_t bytes, uint8_t mac[6]) { return addressFromSeed("baldur-wifi", seed, bytes, mac); }
 inline bool btAddress(const uint8_t *seed, size_t bytes, uint8_t mac[6]) { return addressFromSeed("baldur-bluetooth", seed, bytes, mac); }
 
+// Platform identity (serial number, MLB, NVRAM keys) derived from the same per-tablet seed when the shared ESP image
+// carries no IDENTITY.BIN (UniXNU boots Payloads/kernel.macho directly, bypassing DarwinBoot's IDENTITY.BIN loader).
+constexpr const char *kSerialProperty = "serial-number";
+constexpr const char *kMlbProperty = "mlb-serial-number";
+constexpr const char *kPlatformSerialProperty = "IOPlatformSerialNumber";
+constexpr const char *kNvramMlbKey = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:MLB";
+constexpr const char *kNvramRomKey = "4D1EDE05-38C7-4A6A-9CC6-4BCCA8B38C14:ROM";
+constexpr size_t kSerialLen = 10;
+constexpr size_t kMlbLen = 17;
+
+inline bool isUpperAlnum(uint8_t b)
+{
+  return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z');
+}
+
+// Validates a fixed-length uppercase ASCII alphanumeric token (matching DarwinBundle.c darwin_identity_parse).
+// Accepts an optional trailing NUL byte (as stored in ADT /serial-number and /mlb-serial-number OSData properties).
+inline bool hasValidToken(const void *data, size_t len, size_t expectedLen)
+{
+  if (!data) return false;
+  if (len == expectedLen + 1) {
+    const auto *b = static_cast<const uint8_t *>(data);
+    if (b[expectedLen] != '\0') return false;
+    len = expectedLen;
+  }
+  if (len != expectedLen) return false;
+  const auto *b = static_cast<const uint8_t *>(data);
+  for (size_t i = 0; i < expectedLen; ++i)
+    if (!isUpperAlnum(b[i])) return false;
+  return true;
+}
+
+// 32 unambiguous uppercase ASCII alphanumeric characters (power of two -> zero modulo bias, subset of [0-9A-Z]).
+inline bool tokenFromSeed(const char *domain, const uint8_t *seed, size_t bytes, char *out, size_t outLen)
+{
+  static constexpr char kAlphabet[33] = "0123456789ACDEFGHJKLMNPQRTUVWXYZ";
+  if (!domain || !seed || bytes != kSeedBytes || !out || outLen == 0) return false;
+  uint64_t h = digest(domain, seed, bytes);
+  for (size_t i = 0; i < outLen; ++i) {
+    h = mix(h ^ (uint64_t(i) + 0x9e3779b97f4a7c15ULL));
+    out[i] = kAlphabet[h & 31u];
+  }
+  out[outLen] = '\0';
+  return true;
+}
+
+inline bool serialFromSeed(const uint8_t *seed, size_t bytes, char serial[kSerialLen + 1])
+{
+  return tokenFromSeed("baldur-serial", seed, bytes, serial, kSerialLen);
+}
+
+inline bool mlbFromSeed(const uint8_t *seed, size_t bytes, char mlb[kMlbLen + 1])
+{
+  return tokenFromSeed("baldur-mlb", seed, bytes, mlb, kMlbLen);
+}
+
 #if defined(KERNEL) && defined(__cplusplus) && !defined(BALDUR_UNIT_SEED_HOST)
 }  // namespace baldurunit
 #include <IOKit/IOService.h>

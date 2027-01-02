@@ -2313,6 +2313,87 @@ bool NativeUfs::start (IOService *provider)
   return started;
 }
 
+static bool entryHasValidToken (IORegistryEntry *entry, const char *key, size_t expectedLen)
+{
+  if (!entry) return false;
+  OSObject *obj = entry->copyProperty (key);
+  if (!obj) return false;
+  bool valid = false;
+  if (OSData *data = OSDynamicCast (OSData, obj)) {
+    valid = baldurunit::hasValidToken (data->getBytesNoCopy (), data->getLength (), expectedLen);
+  } else if (OSString *str = OSDynamicCast (OSString, obj)) {
+    valid = baldurunit::hasValidToken (str->getCStringNoCopy (), str->getLength (), expectedLen);
+  }
+  obj->release ();
+  return valid;
+}
+
+static const char *setDtTokenIfMissing (IORegistryEntry *entry, const char *key, const char *token, size_t len, bool includeNul)
+{
+  if (!entry) return "no-entry";
+  if (entryHasValidToken (entry, key, len)) return "kept";
+  OSData *data = OSData::withBytes (token, static_cast<unsigned> (includeNul ? len + 1 : len));
+  bool ok = data && entry->setProperty (key, data);
+  OSSafeReleaseNULL (data);
+  return ok ? "set" : "failed";
+}
+
+// Fill missing platform serial / MLB / NVRAM identity from this tablet's seed without overriding bootloader values.
+// Needed on UniXNU ESP boots where Payloads/kernel.macho.adt has no /serial-number or /mlb-serial-number and
+// DarwinBoot's IDENTITY.BIN loader never runs (prevents apsd "invalid machine serial number: unknown",
+// 30 s x 4 akd APSTokenPopulate stalls, AMSErrorDomain Code=2, and cascading CoreADI / Anisette failures).
+static void publishPlatformIdentity (const uint8_t seed[baldurunit::kSeedBytes])
+{
+  char serial[baldurunit::kSerialLen + 1];
+  char mlb[baldurunit::kMlbLen + 1];
+  uint8_t rom[6];
+  if (!baldurunit::serialFromSeed (seed, baldurunit::kSeedBytes, serial) ||
+      !baldurunit::mlbFromSeed (seed, baldurunit::kSeedBytes, mlb) ||
+      !baldurunit::wifiAddress (seed, baldurunit::kSeedBytes, rom)) {
+    IOLog ("NativeUfs: platform identity derivation failed\n");
+    return;
+  }
+
+  IORegistryEntry *dtRoot = IORegistryEntry::fromPath ("/", gIODTPlane);
+  const char *dtSerial = setDtTokenIfMissing (dtRoot, baldurunit::kSerialProperty, serial, baldurunit::kSerialLen, true);
+  const char *dtMlb = setDtTokenIfMissing (dtRoot, baldurunit::kMlbProperty, mlb, baldurunit::kMlbLen, true);
+  OSSafeReleaseNULL (dtRoot);
+
+  const char *peSerial = "no-platform";
+  if (IOPlatformExpert *platform = IOService::getPlatform ()) {
+    if (entryHasValidToken (platform, baldurunit::kPlatformSerialProperty, baldurunit::kSerialLen)) {
+      peSerial = "kept";
+    } else {
+      OSString *str = OSString::withCString (serial);
+      bool ok = str && platform->setProperty (baldurunit::kPlatformSerialProperty, str);
+      OSSafeReleaseNULL (str);
+      peSerial = ok ? "set" : "failed";
+    }
+  }
+
+  IORegistryEntry *options = IORegistryEntry::fromPath ("/options", gIODTPlane);
+  const char *nvMlb = setDtTokenIfMissing (options, baldurunit::kNvramMlbKey, mlb, baldurunit::kMlbLen, false);
+  const char *nvRom = "no-entry";
+  if (options) {
+    OSObject *existing = options->copyProperty (baldurunit::kNvramRomKey);
+    OSData *existingData = OSDynamicCast (OSData, existing);
+    const bool validRom = existingData && existingData->getLength () == sizeof (rom);
+    OSSafeReleaseNULL (existing);
+    if (validRom) {
+      nvRom = "kept";
+    } else {
+      OSData *data = OSData::withBytes (rom, sizeof (rom));
+      bool ok = data && options->setProperty (baldurunit::kNvramRomKey, data);
+      OSSafeReleaseNULL (data);
+      nvRom = ok ? "set" : "failed";
+    }
+  }
+  OSSafeReleaseNULL (options);
+
+  IOLog ("NativeUfs: platform identity dt-serial=%s dt-mlb=%s pe-serial=%s nv-mlb=%s nv-rom=%s\n",
+         dtSerial, dtMlb, peSerial, nvMlb, nvRom);
+}
+
 // The radios derive this tablet's addresses from /chosen baldur-unit-seed after NativeUfsRoot is published.
 static void publishUnitSeed (const StoreLayout &layout)
 {
@@ -2324,6 +2405,7 @@ static void publishUnitSeed (const StoreLayout &layout)
     OSSafeReleaseNULL (chosen);
   }
   IOLog ("NativeUfs: per-tablet address seed %s\n", ok ? "published" : "unavailable (the radios keep the image's placeholders)");
+  if (ok) publishPlatformIdentity (seed);
 }
 
 // Bring the controller up and find the macos partition, which holds the system disk's store (NativeRamBlock opens it and serves the
