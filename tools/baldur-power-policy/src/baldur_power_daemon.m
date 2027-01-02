@@ -178,6 +178,11 @@ static void runPmsetArgs(char *const argv[]) {
 }
 
 static void maintainWifiPowerSaveAndAwdl(void) {
+    // When baldur-airdrop-coexist is active, defer both wifi_ps and awdl0
+    // management to it so we never override its AIRDROP_SESSION / STA_BOOST
+    // wifi_ps=0 boost or tear down awdl0 every WIFI_FIX_INTERVAL seconds.
+    if (access("/var/run/baldur-airdrop-coexist.state", F_OK) == 0) return;
+
     int curPs = -1;
     if (readSysctlInt("machdep.sm8750_wifi_ps", &curPs) && curPs != 1) {
         (void)writeSysctlInt("machdep.sm8750_wifi_ps", 1);

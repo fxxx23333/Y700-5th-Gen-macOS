@@ -596,14 +596,17 @@ EOP
   chmod 644 "$PLIST_PATH"
   chown root:wheel "$PLIST_PATH"
 
-  echo "==> [3/4] 应用 AirDrop 免配对码配置并启动共存守护"
+  echo "==> [3/4] 启动共存守护并应用 AirDrop 免配对码配置"
   rm -f /tmp/allow_awdl "$BOOST_FILE"
-  apply_airdrop_prefs
   sysctl -w "machdep.sm8750_wifi_ps=${target_ps}" >/dev/null 2>&1 || true
+  ifconfig awdl0 up >/dev/null 2>&1 || true
 
   launchctl bootout "system/${LABEL}" 2>/dev/null || true
   launchctl bootstrap system "$PLIST_PATH"
   sleep 1
+  # Restart sharingd/rapportd after awdl0 is UP and the coexist daemon is active
+  # so sharingd does not get stuck in "AirDrop not ready" without binding :8770.
+  apply_airdrop_prefs
 
   echo "==> [4/4] 校验运行状态"
   cmd_status
