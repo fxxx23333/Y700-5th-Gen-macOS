@@ -297,7 +297,10 @@ constexpr uint64_t kVbif = 0x09b16000ULL;
 constexpr uint32_t kVbifBytes = 0x2008;
 constexpr uint32_t kVbifInRdLimConf0 = 0x0b0, kVbifOutAxiAmemtypeConf0 = 0x160,
                    kVbifQosRpRemapBase = 0x550, kVbifQosLvlRemapBase = 0x590;
-// Linux dpu_hw_vbif.c / stock SM8850 sde_hw_get_xin_halt_status: request in CTRL0[15:0], ack in CTRL1[31:16].
+// Stock SM8850 sde_hw_vbif.c: CTRL0[15:0] (0x200) is the software halt request mask;
+// CTRL1[31:16] (0x204 >> 16, sde_hw_get_xin_halt_status) is the per-XIN idle/halted status
+// (1 when no AXI transactions are in flight — i.e., already 1 when idle at boot, during VBLANK,
+// and after disableDpu13Scanout(), even when CTRL0 == 0).
 constexpr uint32_t kVbifXinHaltRequest = 0x200, kVbifXinHaltAck = 0x204;
 constexpr unsigned kVbifXinHaltAckShift = 16u;
 constexpr uint32_t kVbifDefaultOtRdLimit = 0x28u, kVbifMemtypeNc = 3u;

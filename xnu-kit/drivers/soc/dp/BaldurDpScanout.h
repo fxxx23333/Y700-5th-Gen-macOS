@@ -186,47 +186,56 @@ bool routeAvailable(Hal &hal, const ScanoutPlan *owned, const ScanoutPlan &next,
   const uint32_t route = hal.rdMdss(kMdpTopDpPhyIntfSel) & kDp0RouteMask;
   if (route && route != kMdpDpPhyIntfSelDp0) return fail(1u << 10);
   const uint32_t xins = next.xinMask() | (owned ? owned->xinMask() : 0u);
-  const uint32_t haltReq = hal.rdVbif(kVbifXinHaltRequest);
-  const uint32_t haltAck = hal.rdVbif(kVbifXinHaltAck) >> kVbifXinHaltAckShift;
-  if ((haltReq | haltAck) & xins) return fail(1u << 11);
+  // Only check CTRL0 (software halt request). CTRL1[31:16] (sde_hw_get_xin_halt_status)
+  // reports 1 whenever a XIN has no in-flight AXI transactions (idle at boot / VBLANK /
+  // post-disable), so treating CTRL1[31:16] != 0 as busy falsely triggers route-busy (bit 11).
+  if (hal.rdVbif(kVbifXinHaltRequest) & xins) return fail(1u << 11);
   return true;
 }
 
 // Per-XIN halt is an experimental stop handshake, not proof that a dynamic
-// allocation can be freed. Linux dpu_vbif.c polls the per-client status with
-// the catalog's 0x4000 us bound; undo only requests acquired by this call.
+// allocation can be freed. Matches Qualcomm sde_vbif.c (sde_vbif_halt_xin_mask):
+// CTRL1[31:16] is true when the XIN is already idle (no AXI transactions in flight),
+// so skip halting already-idle XINs, halt any busy XIN until CTRL1[31:16] sets (up to
+// 0x4000 us), and release only CTRL0 bits acquired by this call (CTRL1[31:16] stays 1
+// once idle and must not be polled to 0).
 template <class Hal, class Accessible>
 bool haltAndRelease(Hal &hal, bool dual, Accessible accessible)
 {
   constexpr uint32_t bits[] = {1u << kDma0XinId, 1u << kDma1XinId};
-  const auto ackBits = [&]() { return hal.rdVbif(kVbifXinHaltAck) >> kVbifXinHaltAckShift; };
-  const auto wait = [&](uint32_t bit, bool set) {
+  const auto idleBits = [&]() { return hal.rdVbif(kVbifXinHaltAck) >> kVbifXinHaltAckShift; };
+  const auto waitHalted = [&](uint32_t bit) {
     for (unsigned i = 0; i < 0x4000u; ++i) {
       if (!accessible()) return false;
-      if (bool(hal.rdVbif(kVbifXinHaltRequest) & bit) == set &&
-          bool(ackBits() & bit) == set) return true;
+      if ((hal.rdVbif(kVbifXinHaltRequest) & bit) && (idleBits() & bit)) return true;
       hal.delayUs(1);
     }
     return false;
   };
-  unsigned owned = 0;
+  uint32_t ownedMask = 0;
   bool ok = true;
-  while (owned < (dual ? 2u : 1u)) {
-    const uint32_t bit = bits[owned];
+  const unsigned count = dual ? 2u : 1u;
+  for (unsigned n = 0; n < count; ++n) {
+    const uint32_t bit = bits[n];
     if (!accessible()) { ok = false; break; }
     const uint32_t request = hal.rdVbif(kVbifXinHaltRequest);
-    if ((request | ackBits()) & bit) { ok = false; break; }
+    if (request & bit) { ok = false; break; }
+    if (idleBits() & bit) continue;
     hal.wrVbif(kVbifXinHaltRequest, request | bit);
-    ++owned;
-    if (!wait(bit, true)) { ok = false; break; }
+    ownedMask |= bit;
+    if (!waitHalted(bit)) { ok = false; break; }
   }
-  while (owned) {
+  for (unsigned n = count; n > 0; --n) {
+    const uint32_t bit = bits[n - 1u];
+    if (!(ownedMask & bit)) continue;
     if (!accessible()) return false;
-    const uint32_t bit = bits[--owned];
     const uint32_t request = hal.rdVbif(kVbifXinHaltRequest);
-    if (!(request & bit)) ok = false;
-    else hal.wrVbif(kVbifXinHaltRequest, request & ~bit);
-    if (!wait(bit, false)) ok = false;
+    if (!(request & bit)) {
+      ok = false;
+    } else {
+      hal.wrVbif(kVbifXinHaltRequest, request & ~bit);
+      if (hal.rdVbif(kVbifXinHaltRequest) & bit) ok = false;
+    }
   }
   return ok;
 }

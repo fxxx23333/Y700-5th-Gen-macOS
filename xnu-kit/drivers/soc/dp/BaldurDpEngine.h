@@ -2742,7 +2742,8 @@ class BaldurDpEngine {
   bool disableDpu13Scanout()
   {
     if (!dpuActive_) return true;
-    if (!accessible() || !baldur_display_smmu::current(permit_) || !routeAvailable(*hal_, &plan_, plan_))
+    if (!accessible() || !baldur_display_smmu::current(permit_) ||
+        !routeAvailable(*hal_, &plan_, plan_, &lastRouteFailMask_))
       return false;
     const uint32_t frame = hal_->rdMdss(kIntf0 + kIntfFrameCount);
     hal_->wrMdss(kCtl1 + kCtlFetchActive, 0u);

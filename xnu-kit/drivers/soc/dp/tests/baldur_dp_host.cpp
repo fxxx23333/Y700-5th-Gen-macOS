@@ -476,7 +476,10 @@ struct MockBaldurHal {
     ++mmioWrites;
     vbif[off] = v;
     if (off == kVbifXinHaltRequest) {
-      vbif[kVbifXinHaltAck] = (vbif[kVbifXinHaltAck] & 0xffffu) | (v << kVbifXinHaltAckShift);
+      // Real SM8850 VBIF_XIN_HALT_CTRL1[31:16] reports per-XIN idle status (1 = no in-flight AXI
+      // transactions): halting a busy XIN sets its idle bit, and releasing CTRL0 leaves an idle
+      // XIN's idle bit at 1.
+      vbif[kVbifXinHaltAck] |= (v << kVbifXinHaltAckShift);
     }
   }
 
@@ -1655,12 +1658,14 @@ void testRgb10EndToEndAndFallback()
 
 void testSm8850Dpu13Stage3HardwareQuirks()
 {
-  // Regression test for v0.3.5 real TB-323FU (SM8850 / DPU 13.0) stage 3 stm=6 s6=0x20 q=1:
+  // Regression test for real TB-323FU (SM8850 / DPU 13.0) hardware quirks (#80):
   //   1. MDP_DP_PHY_INTF_SEL (+0x460) is unused / RAZ-WI on SM8850 (BaldurDpSurvey dp_sel=0x0).
   //   2. DP_MAINLINK_CTRL clears kMainlinkFlushSdePeriph (3<<23), so CTL1_FLUSH bit 30 (PERIPH_FLUSH)
   //      must not be asserted (or it stays stuck and fails routeAvailable/disableDpu13Scanout).
-  //   3. VBIF_XIN_HALT_CTRL1 (+0x204) reports halt ACKs in [31:16] (sde_hw_get_xin_halt_status >> 16),
-  //      while low [15:0] status bits may be non-zero during active DMA scanout.
+  //   3. VBIF_XIN_HALT_CTRL1 (+0x204) [31:16] (sde_hw_get_xin_halt_status >> 16) is 1 whenever a XIN
+  //      is IDLE (0 in-flight AXI transactions — always 1 at boot/kPrepare, VBLANK, and post-disable),
+  //      while low [15:0] bits may also be non-zero. Neither routeAvailable() nor haltAndRelease()
+  //      may treat idle CTRL1[31:16]==1 as route-busy or poll CTRL1[31:16] back to 0 on release.
   const sm8750dp::test::Descriptor qhd60{
       0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50, 48, 32, 0x35, 0, 0, 0, 0, 0, 0, 0x1e};
   std::vector<uint8_t> edid10 = makeEdid(qhd60);
@@ -1678,7 +1683,8 @@ void testSm8850Dpu13Stage3HardwareQuirks()
   hal.sinkMaxTrainLanes = 4;
   hal.dpPhySelRazWi = true;
   hal.keepPeriphFlushStuck = true;
-  hal.vbif[kVbifXinHaltAck] = 0x0000003fu; // non-zero low [15:0] bits, zero [31:16] halt ACKs
+  // Cold-boot SM8850 state: all XINs idle in CTRL1[31:16] (0xffff), plus non-zero low [15:0].
+  hal.vbif[kVbifXinHaltAck] = 0xffff003fu;
 
   BaldurDpEngine<MockBaldurHal> eng(hal);
   eng.setLevel(EngineLevel::DpuScanout);
@@ -1728,6 +1734,21 @@ void testSm8850Dpu13Stage3HardwareQuirks()
   ScanoutPlan dummyPlan{};
   CHECK(!routeAvailable(hal, nullptr, dummyPlan, &routeWhy) && routeWhy == (1u << 10));
   hal.mdss[kMdpTopDpPhyIntfSel] = 0u;
+
+  // Negative check: an active software halt request in VBIF_XIN_HALT_CTRL0 IS rejected (bit 11).
+  hal.vbif[kVbifXinHaltRequest] = (1u << kDma0XinId);
+  CHECK(!routeAvailable(hal, nullptr, dummyPlan, &routeWhy) && routeWhy == (1u << 11));
+  CHECK(!haltAndRelease(hal, false, [&] { return hal.displayAccessible(); }));
+  CHECK(hal.vbif[kVbifXinHaltRequest] == (1u << kDma0XinId)); // must not clear foreign halt request
+  hal.vbif[kVbifXinHaltRequest] = 0u;
+
+  // Busy-to-idle haltAndRelease: XIN starts busy (CTRL1[31:16]==0), drains to idle (1) on CTRL0 write,
+  // and stays idle (1) after CTRL0 clear without timing out.
+  hal.vbif[kVbifXinHaltAck] = 0x0000003fu;
+  CHECK(haltAndRelease(hal, true, [&] { return hal.displayAccessible(); }));
+  CHECK(hal.vbif[kVbifXinHaltRequest] == 0u);
+  CHECK(((hal.vbif[kVbifXinHaltAck] >> kVbifXinHaltAckShift) & ((1u << kDma0XinId) | (1u << kDma1XinId))) ==
+        ((1u << kDma0XinId) | (1u << kDma1XinId)));
 }
 
 }  // namespace
